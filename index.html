@@ -3763,10 +3763,12 @@ function renderTomatoPruning(plant, clusters) {
 
 
 
+const EGGPLANT_SIDEBRANCH_LEVELS = 7;
+
 function eggplantSidebranchTemplates() {
   const rows = [{ unitKey: 'F-1', stem: '共通', kind: 'F', no: 1 }];
   ['A', 'B'].forEach(stem => {
-    for (let no = 1; no <= 5; no++) {
+    for (let no = 1; no <= EGGPLANT_SIDEBRANCH_LEVELS; no++) {
       rows.push({ unitKey: `${stem}-M${no}`, stem, kind: 'M', no });
       rows.push({ unitKey: `${stem}-S${no}`, stem, kind: 'S', no });
     }
@@ -4170,10 +4172,11 @@ function renderEggplantSidebranchManager(plant, clusters = []) {
   const positions = [];
   positions.push({ unitKey: 'F-1', nx: 250, ny: 602 });
   ['A', 'B'].forEach(stem => {
-    for (let no = 1; no <= 5; no++) {
+    for (let no = 1; no <= EGGPLANT_SIDEBRANCH_LEVELS; no++) {
       const mx = stem === 'A' ? 170 : 330;
       const dir = stem === 'A' ? -1 : 1;
-      const y = 470 - (no - 1) * 90;
+      // 7段を既存のviewBox内に収める。最上段でもラベル・状態表示が切れない間隔。
+      const y = 485 - (no - 1) * 68;
       positions.push({ unitKey: `${stem}-M${no}`, nx: mx + dir * 18, ny: y + 12 });
       positions.push({ unitKey: `${stem}-S${no}`, nx: mx + dir * 104, ny: y - 16 });
     }
@@ -4255,6 +4258,8 @@ function renderEggplantSidebranchManager(plant, clusters = []) {
           <circle cx="250" cy="610" r="7" fill="#fbbf24"/>
           <line x1="250" y1="610" x2="170" y2="500" stroke="#16a34a" stroke-width="7" stroke-linecap="round"/>
           <line x1="250" y1="610" x2="330" y2="500" stroke="#16a34a" stroke-width="7" stroke-linecap="round"/>
+          <line x1="170" y1="500" x2="170" y2="72" stroke="#16a34a" stroke-width="5" stroke-linecap="round" opacity="0.75"/>
+          <line x1="330" y1="500" x2="330" y2="72" stroke="#16a34a" stroke-width="5" stroke-linecap="round" opacity="0.75"/>
           <text x="170" y="585" text-anchor="middle" font-size="18" fill="#166534" font-weight="700">A主枝</text>
           <text x="330" y="585" text-anchor="middle" font-size="18" fill="#166534" font-weight="700">B主枝</text>
           ${svgNodes}
