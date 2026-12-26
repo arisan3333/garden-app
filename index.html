@@ -1530,7 +1530,7 @@ async function fetchWeather() {
       tempMax: data.daily.temperature_2m_max[0],
       tempMin: data.daily.temperature_2m_min[0],
       tomorrowTempMax: data.daily.temperature_2m_max[1] || null,
-      tomorrowTempMin: data.daily.temperature_2m_min[1] || null,
+      tomorrowTempMin: data.daily.temperature_2m_min[1] ?? null,
       precip: data.daily.precipitation_probability_max[0],
       windMax: data.daily.wind_speed_10m_max[0],
       tomorrowPrecip: data.daily.precipitation_probability_max[1] || 0,
@@ -1553,9 +1553,24 @@ function weatherIcon(code) {
   return '⛈️';
 }
 
-function weatherAlerts(weather) {
+// パッションの冬モード（12〜3月）。水やり・液肥などのおすすめを冬用に切り替える。
+const PASSION_SOIL_CHECK_INTERVAL_DAYS = 12; // 目安10〜14日ごと
+function _isPassionWinter(plant, date = new Date()) {
+  return plant?.species === 'passion' && [12, 1, 2, 3].includes(date.getMonth() + 1);
+}
+
+function weatherAlerts(weather, hasPassion = false) {
   const alerts = [];
   if (!weather.success) return alerts;
+  // 低温（パッションが活動中のときだけ）。明日の最低気温＝今夜〜明朝の冷え込みの目安。
+  if (hasPassion && weather.tomorrowTempMin != null) {
+    const tMinNext = Number(weather.tomorrowTempMin);
+    if (tMinNext <= 2) {
+      alerts.push({ type: 'cold', msg: `🥶 明日は霜・凍結注意（最低${Math.round(tMinNext)}℃）。パッションは夕方までに不織布を二重に。今日の夕方以降の水やりは避けて` });
+    } else if (tMinNext <= 5) {
+      alerts.push({ type: 'cold', msg: `🧣 明日は冷え込み（最低${Math.round(tMinNext)}℃）。パッションの不織布がかかっているか確認を` });
+    }
+  }
   // 高温・猛暑（南向きベランダは床面/鉢への照り返しで実測より厳しくなりやすい）
   const tMax = Number(weather.tempMax || 0);
   const tomorrowMax = Number(weather.tomorrowTempMax || 0);
@@ -1607,6 +1622,7 @@ function generateRecommendedTasks(plant, lastTasks, weather, clusters = [], vine
   const displayName = plant.name || SPECIES[plant.species].name;
   const lastWatering = lastTasks.find(t => t.type === 'watering');
   const daysSinceWater = lastWatering ? _days(lastWatering.date) : 999;
+  const passionWinter = _isPassionWinter(plant, _refNow);
 
   // 高温アラート（南向きベランダ向け）
   // 天気APIの最高気温が33℃以上なら、実際の鉢・床面はさらに熱くなりやすい前提で確認タスクを出す。
@@ -1684,7 +1700,21 @@ function generateRecommendedTasks(plant, lastTasks, weather, clusters = [], vine
     : Number(weather.tomorrowPrecip || 0);
   const noWaterToday = weather.success && precipForRef >= 60;
   
-  if (daysSinceWater >= waterInterval && !noWaterToday) {
+  if (passionWinter) {
+    // 冬は「毎日水やり」ではなく「土の乾き確認」。水やり or 前回確認から数える。
+    const lastSoilCheck = lastTasks.find(t => t.type === 'observation' && t.details?.check === 'soil_dry');
+    const daysSinceSoilCheck = Math.min(daysSinceWater, lastSoilCheck ? _days(lastSoilCheck.date) : 999);
+    if (daysSinceSoilCheck >= PASSION_SOIL_CHECK_INTERVAL_DAYS) {
+      tasks.push({
+        type: 'recommended',
+        action: 'observation',
+        title: `💧 ${displayName}: 土の乾き確認`,
+        desc: '土の中まで乾いていたら、晴れた午前に少なめに水やり（あげたら株詳細で水やりも記録）。湿っていれば今回は不要',
+        plantId: plant.id,
+        details: { check: 'soil_dry', recordNote: '冬の土の乾き確認' }
+      });
+    }
+  } else if (daysSinceWater >= waterInterval && !noWaterToday) {
     tasks.push({
       type: 'recommended',
       action: 'watering',
@@ -1720,7 +1750,8 @@ function generateRecommendedTasks(plant, lastTasks, weather, clusters = [], vine
       canFertilize = liquidPlan.canFertilize;
     } else if (plant.species === 'passion') {
       // パッションは植え付け21日後。花芽なし・葉つる優勢なら調合側でハイポ控えめに寄せる。
-      canFertilize = days >= 21;
+      // 冬（12〜3月）は休ませる。
+      canFertilize = days >= 21 && !passionWinter;
     } else if (plant.species === 'ginger') {
       // 生姜は方針で分ける。液肥メイン/併用のみハイポ液肥を自動候補にし、開始は草丈15cm/本葉2〜3枚の記録後。
       const course = _gingerFertilizerCourse(plant);
@@ -1996,7 +2027,8 @@ function generateRecommendedTasks(plant, lastTasks, weather, clusters = [], vine
   // ※植え付け時から既に30cm近い苗もあるので早めにアラートを出す。
   //   ユーザーは草丈に達していなければスキップ判断する想定。
   // 摘心済み判定：vinesテーブル優先、なければ既存tasksのdetails.targetを後方互換で見る
-  if (plant.species === 'passion' && days >= 7) {
+  // 冬（12〜3月）は摘心・人工授粉・リン酸資材のおすすめも出さない。
+  if (plant.species === 'passion' && days >= 7 && !passionWinter) {
     const mainVine = vines.find(v => v.vineType === 'main' && v.vineIndex === 1);
     const mainPinchedLegacy = lastTasks.find(t => t.type === 'pinching' && t.details?.target === 'main');
     const mainPinchedAt = mainVine?.pinchedAt || mainPinchedLegacy?.date || null;
@@ -2143,18 +2175,21 @@ function generateRecommendedTasks(plant, lastTasks, weather, clusters = [], vine
     }
   }
 
-  // パッション越冬準備（11月）
+  // パッション越冬準備（11〜3月、完了するまで表示）
   if (plant.species === 'passion') {
     const month = _refNow.getMonth() + 1;
-    if (month === 11) {
-      const wintered = lastTasks.find(t => t.type === 'mulching' && t.notes?.includes('越冬'));
+    if (month === 11 || passionWinter) {
+      const wintered = lastTasks.find(t => t.type === 'mulching'
+        && (t.details?.check === 'overwinter' || t.notes?.includes('越冬'))
+        && _days(t.date) < 200);
       if (!wintered) {
         tasks.push({
           type: 'must',
-          action: 'observation',
+          action: 'mulching',
           title: `🌺 ${displayName}: 越冬準備`,
-          desc: '5℃以下になる前に室内取り込み',
-          plantId: plant.id
+          desc: '室内に入れるか、ベランダで防寒：①雨と風の当たらない壁ぎわ ②すのこ等で床から浮かせる ③株元に乾いたココナッツファイバー約5cm ④不織布をかける',
+          plantId: plant.id,
+          details: { check: 'overwinter', recordNote: '越冬準備' }
         });
       }
     }
@@ -2208,7 +2243,7 @@ function generateRecommendedTasks(plant, lastTasks, weather, clusters = [], vine
   // 対象：基本は葉が展開している株。生姜は芽出し中/発芽前は散布対象にしない。
   {
     const gingerLeafStage = plant.species !== 'ginger' || _gingerStartTriggered(plant, lastTasks);
-    if (gingerLeafStage) {
+    if (gingerLeafStage && !passionWinter) {
       const vinegarHistory = lastTasks.filter(t => t.type === 'vinegar_spray');
       const lastVinegar = vinegarHistory[0];
       const daysSinceVinegar = lastVinegar ? _days(lastVinegar.date) : 999;
@@ -2360,7 +2395,7 @@ function generateUpcomingTasks(plant, lastTasks, vines = []) {
     const month = new Date().getMonth() + 1;
     if (month < 11) {
       const dToNov = Math.floor((new Date(new Date().getFullYear(), 10, 1) - new Date()) / (1000*60*60*24));
-      tasks.push({ daysOffset: dToNov, label: '🏠 越冬準備（室内取込）', urgent: false });
+      tasks.push({ daysOffset: dToNov, label: '🏠 越冬準備（室内取込 or ベランダ防寒）', urgent: false });
     }
   }
   
@@ -2801,7 +2836,7 @@ async function renderHome() {
   const recCount = pendingTasks.filter(t => t.type === 'recommended').length;
   const totalCount = mustCount + recCount + carryoverTasks.length;
   
-  const alerts = weatherAlerts(cachedWeather);
+  const alerts = weatherAlerts(cachedWeather, plants.some(p => p.status === 'active' && p.species === 'passion'));
   
   const greeting = (() => {
     const h = new Date().getHours();
@@ -3414,6 +3449,7 @@ function getWaterGuide(plant) {
   if (sp === 'passion') {
     // パッションは「乾燥に弱いが過湿で根腐れ・立枯れ」のジレンマ。
     // 表面が乾いたタイミングで底から流れるまでが原則。気温上昇とともに頻度UP。
+    if (_isPassionWinter({ species: sp })) return { frequency: '10〜14日ごとに乾きを確認', amount: '乾いていたら少なめ', tip: '冬は過湿で根腐れしやすい。晴れた午前に。受け皿の水は捨てる' };
     if (days < 14) return { frequency: '1〜2日に1回', amount: '表面が乾いたらたっぷり', tip: '⚠️ 過湿NG（フザリウム立枯れの原因）。水受け皿の水は捨てる。表面の乾きを目視確認してから' };
     if (days < 60) return { frequency: '毎日（気温20℃超なら朝晩）', amount: '底から流れるまでたっぷり', tip: '🌡️ つる旺盛期。葉の蒸散量が多いので水切れ注意。ただし表面が湿っているうちは追加水やり禁止（根腐れ防止）' };
     if (days < 120) return { frequency: '1日2回（朝晩）', amount: 'たっぷり', tip: '⚠️ 開花・結実期は水切れ厳禁。容器栽培で水切れすると実がシワになり落下します。果実成熟期は特に要注意' };
@@ -5488,7 +5524,7 @@ async function renderSettings() {
     <div class="card">
       <div class="card-title">ℹ️ アプリについて</div>
       <div style="font-size:13px;color:var(--text-light);line-height:1.7;">
-        ベランダ菜園マネージャー v1.2<br>
+        ベランダ菜園マネージャー v1.3<br>
         データはこのスマホに保存されます<br>
         天気データ: Open-Meteo
       </div>
@@ -8289,7 +8325,7 @@ async function markTask(taskKey, taskData, status) {
       type: taskData.action,
       date: new Date().toISOString(),
       details,
-      notes: '（タスクから自動記録）'
+      notes: details.recordNote ? `${details.recordNote}（タスクから自動記録）` : '（タスクから自動記録）'
     });
     
     // パッション pinching：vines テーブルにも反映
@@ -8370,6 +8406,7 @@ async function exportData(includePhotos = null) {
     tasks: await dbGetAll('tasks'),
     clusters: await dbGetAll('clusters'),
     vines: await dbGetAll('vines'),
+    fruits: await dbGetAll('fruits'),
     settings: await dbGetAll('settings'),
     exportedAt: new Date().toISOString(),
     version: includePhotos ? '2.0' : '1.0'
@@ -8526,6 +8563,7 @@ async function handleImport(event) {
     for (const t of data.tasks || []) await dbPut('tasks', t);
     for (const c of data.clusters || []) await dbPut('clusters', c);
     for (const v of data.vines || []) await dbPut('vines', v);
+    for (const f of data.fruits || []) await dbPut('fruits', f);
     for (const s of data.settings || []) await dbPut('settings', s);
     // 写真データ復元
     for (const p of data.photos || []) {
@@ -8795,7 +8833,9 @@ function generateWeeklyHighlight(plant, clusters, tasks) {
       msg = '🫑 終盤。霜が降りる前にすべて収穫を。';
     }
   } else if (plant.species === 'passion') {
-    if (days < 14) {
+    if (_isPassionWinter(plant)) {
+      msg = '🧣 冬越し中。<b>水は控えめ・肥料はお休み</b>。冷える夜は不織布を。強い切り戻しは3月下旬〜4月に。';
+    } else if (days < 14) {
       msg = '🌺 株づくり期。<b>主枝が草丈30cm or 支柱頂点に達したら摘心</b>を。春先の蕾は思い切って摘み、株を充実させて。';
     } else if (days < 30) {
       msg = '🌺 つるを伸ばす時期。主枝摘心後は子づる3本を基本にし、予備枠も含めて管理する。<b>子づるはリング1周（約50cm）伸びたら先端カット</b>。';
